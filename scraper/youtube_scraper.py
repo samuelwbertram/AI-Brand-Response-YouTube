@@ -700,7 +700,8 @@ def one_pull(yt, vid, label, mode, run_id):
 def run(yt=None):
     started = utcnow()
     run_id = started.strftime("%Y%m%dT%H%M%SZ") + "_" + uuid.uuid4().hex[:4]
-    runner = get_secret("RUNNER_NAME", "unnamed") or "unnamed"
+    runner = (os.environ.get("SCRAPER_RUNNER_NAME")           # GitHub (RUNNER_NAME is taken by the runner itself)
+              or get_secret("RUNNER_NAME", "unnamed") or "unnamed")   # Colab
     status, note = "OK", ""
     counts = {"searches_daily": 0, "searches_backfill": 0, "new_videos": 0, "backfill_videos": 0,
               "first_pulls": 0, "polls": 0, "retired": 0, "backfill_pulls": 0,

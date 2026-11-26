@@ -33,25 +33,24 @@ jobs:
           pip install -q -r requirements.txt
           sudo apt-get update -qq && sudo apt-get install -y -qq rclone
 
+      # The remote's token and folder are passed as rclone environment variables
+      # (RCLONE_DRIVE_*), which rclone reads directly - nothing secret is written to disk.
       - name: Connect to Google Drive
         env:
           RCLONE_DRIVE_TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
-          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          RCLONE_DRIVE_ROOT_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
         run: |
           mkdir -p ~/.config/rclone
-          {
-            echo "[gdrive]"
-            echo "type = drive"
-            echo "scope = drive"
-            echo "root_folder_id = ${DRIVE_FOLDER_ID}"
-            echo "token = ${RCLONE_DRIVE_TOKEN}"
-          } > ~/.config/rclone/rclone.conf
+          printf '[gdrive]\ntype = drive\nscope = drive\n' > ~/.config/rclone/rclone.conf
           rclone lsf gdrive: --max-depth 1 > /dev/null && echo "Google Drive connected."
 
       - name: Run the scraper
         env:
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
-          RUNNER_NAME: ${{ secrets.RUNNER_NAME }}
+          # SCRAPER_RUNNER_NAME, not RUNNER_NAME: GitHub's runners set RUNNER_NAME themselves
+          SCRAPER_RUNNER_NAME: ${{ secrets.RUNNER_NAME }}
+          RCLONE_DRIVE_TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+          RCLONE_DRIVE_ROOT_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
           SCRAPER_DATA_DIR: data
           SCRAPER_REMOTE: "gdrive:"
           RUN_LOG_PATH: logs/run_log.md
