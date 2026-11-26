@@ -14,6 +14,10 @@ on:
         description: "Clear a stale run.lock first (only if you are SURE no run is going)"
         type: boolean
         default: false
+      smoke:
+        description: "Smoke test only: check the API key and Drive connection (~2 min, ~1 quota unit)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write                # only to commit the counts-only run log
@@ -61,6 +65,8 @@ jobs:
           RCLONE_DRIVE_ROOT_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
           SCRAPER_DATA_DIR: data
           SCRAPER_REMOTE: "gdrive:"
+          SCRAPER_LOCK_WAIT_MIN: "90"
+          SCRAPER_SMOKE: ${{ inputs.smoke == true && '1' || '0' }}
           RUN_LOG_PATH: logs/run_log.md
           QUIET: "1"
           PYTHONUNBUFFERED: "1"
@@ -71,6 +77,6 @@ jobs:
         run: |
           git config user.name "daily-scrape-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add logs/run_log.md
+          git add logs/
           git commit -m "Run log $(date -u +%Y-%m-%d)" || exit 0
-          git pull --rebase -q && git push -q
+          git pull --rebase -q && git push -q || echo "Run-log push failed (non-fatal; the data in Drive is unaffected)"

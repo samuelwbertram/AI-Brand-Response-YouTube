@@ -21,6 +21,7 @@ work = os.path.join(root, "work") if remote else drive
 os.makedirs(os.path.join(drive, "v2"))
 os.environ.update(SCRAPER_DATA_DIR=work, SCRAPER_REMOTE=drive if remote else "", YT_API_KEY="fake",
                   RUNNER_NAME="researcher2")
+os.environ["SCRAPER_LOCK_VERIFY_SEC"] = "0"   # skip real-time waits in tests
 sys.path.insert(0, os.path.dirname(HERE))
 from scraper import youtube_scraper as S  # noqa: E402
 from fake_youtube import FakeYouTube       # noqa: E402

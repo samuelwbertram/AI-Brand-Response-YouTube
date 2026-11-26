@@ -82,6 +82,8 @@ BACKFILL_START = "2023-01-01"         # spare search calls search older monthly 
 BACKFILL_END = "2026-08-01"           # ... from here backwards to BACKFILL_START (one pull per video)
 LEGACY_REFRESH = True                 # leftover units re-pull v1 videos once each (oldest first)
 
+LOCK_WAIT_MIN = int(os.environ.get("SCRAPER_LOCK_WAIT_MIN", "0"))     # minutes to wait for a lock before giving up
+LOCK_VERIFY_SEC = int(os.environ.get("SCRAPER_LOCK_VERIFY_SEC", "10"))  # re-read delay after taking the lock
 LOCK_STALE_MIN = 45  # a lock not refreshed for this long belongs to a dead run (live runs refresh every ~5 min)
 CHECKPOINT_SEC = int(os.environ.get("SCRAPER_CHECKPOINT_SEC", "600"))  # push progress to Drive this often
 BASE_URL = "https://www.googleapis.com/youtube/v3"
@@ -432,6 +434,7 @@ class Store:
     def __init__(self, run_id):
         self.run_id = run_id
         self.part = 0
+        self.new_files = []      # data parts written by THIS run (relative to V2_DIR)
         for sub in ["comment_obs", "comment_text", "videos", "video_obs"]:
             os.makedirs(os.path.join(V2_DIR, sub), exist_ok=True)
 
@@ -446,7 +449,11 @@ class Store:
             if df[c].dtype == object:
                 df[c] = df[c].astype("string")
         self.part += 1
-        df.to_parquet(os.path.join(V2_DIR, sub, f"{self.run_id}_{self.part:04d}.parquet"), index=False)
+        month = utcnow().strftime("%Y-%m")       # monthly subfolders keep Drive listings small
+        rel = os.path.join(sub, month, f"{self.run_id}_{self.part:04d}.parquet")
+        os.makedirs(os.path.dirname(os.path.join(V2_DIR, rel)), exist_ok=True)
+        df.to_parquet(os.path.join(V2_DIR, rel), index=False)
+        self.new_files.append(rel)
 
     def append_csv(self, name, rows):
         if not rows:
@@ -610,24 +617,30 @@ _last_lock_beat = [0.0]
 _lock_payload = [None]
 
 
-def push_results():
-    """Copy everything this run wrote back to Drive. Never deletes anything on Drive.
+def push_results(store, final):
+    """Copy this run's output back to Drive. Never deletes anything on Drive.
 
     Data parts go first and the tracking files last, so the tracking files never
     claim work whose data has not reached Drive. If a push is cut off partway,
     the next run simply redoes the unclaimed work; duplicate snapshot rows from
-    such overlaps are removed in analysis (see DATA.md)."""
+    such overlaps are removed in analysis (see DATA.md). Only files THIS run
+    wrote are pushed (rclone --files-from), so push time stays flat as the
+    dataset grows. Tracking files upload once, at the end (final=True) - a
+    killed run redoes at most its own unclaimed work."""
     if not REMOTE:
         return
-    for d in DATA_DIRS:
-        local = os.path.join(V2_DIR, d)
-        if os.path.isdir(local):
-            _rclone("copy", local, _remote_path("v2", d))
-    _rclone("copy", V2_DIR, _remote_path("v2"), "--max-depth", "1",
-            "--exclude", "run.lock", "--exclude", "*.tmp.parquet")
+    if store.new_files:
+        lst = os.path.join(V2_DIR, "_push_list.txt")
+        with open(lst, "w") as f:
+            f.write("\n".join(store.new_files) + "\n")
+        _rclone("copy", V2_DIR, _remote_path("v2"), "--files-from", lst)
+    if final:
+        _rclone("copy", V2_DIR, _remote_path("v2"), "--max-depth", "1",
+                "--exclude", "run.lock", "--exclude", "*.tmp.parquet",
+                "--exclude", "_push_list.txt")
 
 
-def maybe_checkpoint():
+def maybe_checkpoint(store):
     """Push progress to Drive every CHECKPOINT_SEC seconds, so a killed run
     loses at most that much work. rclone only transfers new or changed files."""
     if not REMOTE:
@@ -636,17 +649,21 @@ def maybe_checkpoint():
     if now - _last_checkpoint[0] >= CHECKPOINT_SEC:
         _last_checkpoint[0] = now
         try:
-            push_results()
+            push_results(store, final=False)
             print(f"  ...checkpoint saved to Drive", flush=True)
         except Exception as e:
             print(f"  checkpoint failed (will retry next interval): {str(e)[:120]}", flush=True)
 
 
 def append_public_log(summary):
-    """One counts-only line per run for the repo's logs/run_log.md (no data, no keys)."""
+    """One counts-only line per run for the repo's logs/ (no data, no keys).
+    Each runner gets their own file, so co-author forks never conflict on sync."""
     path = os.environ.get("RUN_LOG_PATH")
     if not path:
         return
+    base, ext = os.path.splitext(path)
+    safe = "".join(c for c in str(summary.get("runner", "unnamed")) if c.isalnum() or c in "-_") or "unnamed"
+    path = f"{base}_{safe}{ext}"
     has_header = os.path.exists(path) and "| Date (UTC) |" in open(path).read()
     with open(path, "a") as f:
         if not has_header:
@@ -775,26 +792,56 @@ def run(yt=None):
                 lock_write(_lock_payload[0])
             except Exception as e:
                 print("lock refresh failed:", str(e)[:120], flush=True)
-        maybe_checkpoint()
+        maybe_checkpoint(store)
 
     try:
         ensure_drive()
         os.makedirs(V2_DIR, exist_ok=True)
 
+        # ---------------- SMOKE TEST (setup check, ~1 quota unit) ----------------
+        if os.environ.get("SCRAPER_SMOKE") == "1":
+            yt = yt or YouTubeClient(get_secret("YT_API_KEY"))
+            data, err = yt.get("videos", {"part": "id", "id": "jNQXAC9IVRw", "maxResults": 1})
+            if data is None:
+                raise RuntimeError(f"SMOKE_KEY_FAILED: {err}")
+            if REMOTE:
+                _rclone("lsf", REMOTE, "--max-depth", "1")
+            print("key=valid drive=reachable", flush=True)
+            status = "SMOKE_OK"
+            raise RunLocked()   # clean early exit; the finally block prints and returns the summary
+
         # ---------------- 0. LOCK ----------------
-        lock = lock_read()
-        if lock is not None:
-            try:
-                age_h = (utcnow() - parse_ts(lock["started_at"])).total_seconds() / 3600
-            except Exception:
-                age_h = 999
-            if age_h * 60 < LOCK_STALE_MIN:
+        # Wait up to LOCK_WAIT_MIN for a busy lock instead of forfeiting the day's
+        # quota; then take it, wait LOCK_VERIFY_SEC, and re-read to make sure no
+        # other run grabbed it in the same instant.
+        deadline = time.monotonic() + LOCK_WAIT_MIN * 60
+        waited = False
+        while True:
+            lock = lock_read()
+            age_min = 999.0
+            if lock is not None:
+                try:
+                    age_min = (utcnow() - parse_ts(lock["started_at"])).total_seconds() / 60
+                except Exception:
+                    pass
+            if lock is None or age_min >= LOCK_STALE_MIN:
+                if lock is not None:
+                    note += f"stale lock from {lock.get('runner')} cleared;"
+                _lock_payload[0] = {"run_id": run_id, "runner": runner, "started_at": iso(started)}
+                lock_write(_lock_payload[0])
+                time.sleep(LOCK_VERIFY_SEC)
+                check = lock_read()
+                if check is not None and check.get("run_id") == run_id:
+                    break                      # it is ours
+                note += "lost lock race;"       # someone else wrote after us - let them have it
+            if time.monotonic() >= deadline:
                 status = "LOCKED"
-                note += f"another run in progress by {lock.get('runner')} since {lock.get('started_at')};"
+                holder = (lock or {}).get("runner", "unknown")
+                note += f"lock held by {holder}" + (" (waited)" if waited else "") + ";"
                 raise RunLocked()
-            note += f"stale lock from {lock.get('runner')} cleared;"
-        _lock_payload[0] = {"run_id": run_id, "runner": runner, "started_at": iso(started)}
-        lock_write(_lock_payload[0])
+            waited = True
+            print(f"  lock held by {(lock or {}).get('runner')}; waiting 5 min...", flush=True)
+            time.sleep(300)
         have_lock = True
         _last_lock_beat[0] = time.monotonic()
         pull_state()
@@ -1012,6 +1059,19 @@ def run(yt=None):
             flush()
             store.append_csv("legacy_refresh.csv", legacy_rows)
 
+        # Alert if a co-author's runner went quiet (seen in last 7 days, absent 36h)
+        try:
+            runs_hist = store.read_csv("runs.csv")
+            if not runs_hist.empty and {"runner", "started_at", "status"} <= set(runs_hist.columns):
+                runs_hist["ts"] = pd.to_datetime(runs_hist["started_at"], errors="coerce", utc=True)
+                active = runs_hist[(runs_hist["ts"] > utcnow() - timedelta(days=7)) & (runs_hist["status"] != "LOCKED")]
+                recent = set(active[active["ts"] > utcnow() - timedelta(hours=36)]["runner"])
+                for missing in sorted(set(active["runner"]) - recent - {runner}):
+                    note += f"MISSING_RUNNER={missing};"
+                    print(f"  WARNING: no successful run from {missing} in 36h", flush=True)
+        except Exception:
+            pass
+
         counts["queued_new"] = int(((tasks["status"] == "new") & (tasks["source"] == "daily")).sum())
         counts["queued_backfill"] = int(((tasks["status"] == "new") & (tasks["source"] == "backfill")).sum())
         status = "OK_QUOTA_USED" if ran_out_of_units else "OK_ALL_WORK_DONE"
@@ -1056,14 +1116,18 @@ def run(yt=None):
             print("could not write run log:", e)
         try:
             if have_lock:
-                push_results()           # GitHub: copy new files to Drive (no-op in Colab)
+                push_results(store, final=True)   # GitHub: copy new files + tracking to Drive (no-op in Colab)
         except Exception as e:
             summary["status"] = status = "ERROR"
             summary["note"] = note = note + f"upload_failed:{str(e)[:120]};"
             print("UPLOAD TO DRIVE FAILED:", e)
         try:
             if have_lock:
-                lock_remove()
+                cur = lock_read()
+                if cur is None or cur.get("run_id") == run_id:
+                    lock_remove()
+                else:
+                    print("lock now belongs to", cur.get("runner"), "- leaving it", flush=True)
         except Exception as e:
             print("could not remove lock:", e)
         try:

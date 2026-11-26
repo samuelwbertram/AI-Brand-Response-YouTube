@@ -7,4 +7,4 @@ import sys
 from .youtube_scraper import run
 
 summary = run()
-sys.exit(0 if summary.get("status") in ("OK_QUOTA_USED", "OK_ALL_WORK_DONE", "LOCKED") else 1)
+sys.exit(0 if summary.get("status") in ("OK_QUOTA_USED", "OK_ALL_WORK_DONE", "LOCKED", "SMOKE_OK") else 1)

@@ -39,4 +39,4 @@
 - **Visibility measure:** `rank` on rows where `pull_mode = relevance` is the comment's position under YouTube's "top comments" sort.
 - **Disappeared comments:** a comment in one complete snapshot (`pull_complete = True`) that's missing from the next complete snapshot. YouTube doesn't say whether the author deleted it or a filter removed it.
 - **Deduplication:** keep one row per (`snapshot_id`, `pull_mode`, `comment_id`). A crash can occasionally repeat one.
-- **Files** are Parquet (read with `pd.read_parquet("v2/comment_obs")`) or CSV.
+- **Files** are Parquet or CSV. Data dirs have monthly subfolders; `pd.read_parquet("v2/comment_obs")` reads them recursively.

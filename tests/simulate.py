@@ -41,6 +41,7 @@ os.makedirs(drive)
 os.environ["SCRAPER_DATA_DIR"] = work
 os.environ["SCRAPER_REMOTE"] = drive if args.remote else ""
 os.environ["YT_API_KEY"] = "fake"
+os.environ["SCRAPER_LOCK_VERIFY_SEC"] = "0"   # skip real-time waits in tests
 sys.path.insert(0, os.path.dirname(HERE))
 from scraper import youtube_scraper as S          # noqa: E402
 from fake_youtube import FakeYouTube               # noqa: E402
@@ -77,10 +78,10 @@ print(df.groupby("runner")[["units_used", "new_videos", "first_pulls", "polls", 
 
 v2 = os.path.join(drive, "v2")
 tasks = pd.read_parquet(os.path.join(v2, "tasks.parquet"))
-obs = pd.concat([pd.read_parquet(p) for p in glob.glob(os.path.join(v2, "comment_obs", "*.parquet"))])
+obs = pd.concat([pd.read_parquet(p) for p in glob.glob(os.path.join(v2, "comment_obs", "**", "*.parquet"), recursive=True)])
 lr = pd.read_csv(os.path.join(v2, "legacy_refresh.csv"))
 txt = pd.concat([pd.read_parquet(p, columns=["comment_id", "comment_updated_at"])
-                 for p in glob.glob(os.path.join(v2, "comment_text", "*.parquet"))])
+                 for p in glob.glob(os.path.join(v2, "comment_text", "**", "*.parquet"), recursive=True)])
 daily = set(tasks[tasks.source == "daily"].video_id)
 backfill = set(tasks[tasks.source == "backfill"].video_id)
 panel_obs = obs[obs.video_id.isin(daily)]

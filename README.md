@@ -15,7 +15,7 @@ All runs follow the same fixed rules, in this order.
 2. **Panel re-polls.** Every newly found video is re-collected at exactly **day 1, 2, 3, 7, 14, 30 and 60** after its first pull, then retired. Each re-poll records like and reply counts and the "top comments" rank (the visibility measure). The panel can use at most 4,000 units a day, so older videos can never crowd out new ones.
 3. **New videos.** Each new video gets a first pull: comments plus all replies, up to the 10,000 newest, newest videos first. These videos then join the panel.
 4. **Fill.** Leftover quota goes to one pull of each look-back video, then a **one-time refresh** of each v1 video (oldest first). Neither ever joins the panel, and no video is pulled twice.
-5. **Report.** Prints one line starting `SCRAPER_STATUS=`, logs the run in Drive (`v2/runs.csv`) and adds a counts-only line to [logs/run_log.md](logs/run_log.md).
+5. **Report.** Prints one line starting `SCRAPER_STATUS=`, logs the run in Drive (`v2/runs.csv`) and adds a counts-only line to this repo's `logs/run_log_<runner>.md`.
 
 Progress is **checkpointed to Drive every 10 minutes** (and the live log prints a heartbeat every 2), so a cancelled or crashed run loses at most the last few minutes; the next run continues from the last checkpoint. One side effect of a hard kill: the run's lock file stays on Drive for up to 45 minutes and an immediate manual re-run stops with `LOCKED` — wait, or re-run with the "Clear a stale run.lock" box ticked (only when you are sure no run is going).
 
@@ -25,7 +25,7 @@ Quota: up to 9,800 of the 10,000 daily units, plus up to 95 of the 100 daily sea
 
 **Daily (automatic):** nothing to do. The run starts by itself, and GitHub emails the repository owner if it fails.
 
-**By hand:** GitHub → **Actions** → **Daily scrape** → **Run workflow**. Don't do this within 3 hours of a scheduled run.
+**By hand:** GitHub → **Actions** → **Daily scrape** → **Run workflow**. Tick **"Smoke test only"** to just verify your key and Drive connection (~2 min). Don't do a real manual run within 3 hours of a scheduled one.
 
 **First-time setup** (API key, Drive connection, secrets): follow **[SETUP.md](SETUP.md)**. Part A is for Sam's main run (about 20 minutes). Part B is for a co-author who runs their own copy with their own key.
 
@@ -37,7 +37,7 @@ Quota: up to 9,800 of the 10,000 daily units, plus up to 95 of the 100 daily sea
 |---|---|
 | `OK_QUOTA_USED` | The full daily quota was used. The normal result. |
 | `OK_ALL_WORK_DONE` | Everything was done before the quota ran out (see `units_unused`). |
-| `LOCKED` | Another researcher's run was in progress. Nothing changed. |
+| `LOCKED` | Another run held the lock for the whole 90-minute wait. Nothing changed. |
 | `QUOTA_STOP` | YouTube said this key's quota was already used today. Marked as a failed run. |
 | `ERROR` | Something broke. Marked as a failed run, with the error in the log. |
 
@@ -66,7 +66,7 @@ Results of the last full simulation (26 Nov 2026): [examples/simulation_result.t
 | `tests/` | Fake YouTube API, 66-day simulation, lock test |
 | `colab/` | Backup notebook that runs the same code in Colab |
 | `examples/` | A sample daily report and the last simulation result |
-| `logs/run_log.md` | One counts-only line per run (keeps the schedule active) |
+| `logs/run_log_<runner>.md` | One counts-only line per run (keeps the schedule active) |
 | `SETUP.md` | Step-by-step setup tutorial |
 | `DATA.md` | What every data file and column in Drive holds |
 | `CHANGELOG.md` | What changed in each version |
