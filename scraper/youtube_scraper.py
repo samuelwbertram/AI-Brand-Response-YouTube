@@ -82,7 +82,7 @@ BACKFILL_START = "2023-01-01"         # spare search calls search older monthly 
 BACKFILL_END = "2026-08-01"           # ... from here backwards to BACKFILL_START (one pull per video)
 LEGACY_REFRESH = True                 # leftover units re-pull v1 videos once each (oldest first)
 
-LOCK_MAX_HOURS = 4   # a lock older than this is treated as stale (crashed run)
+LOCK_STALE_MIN = 45  # a lock not refreshed for this long belongs to a dead run (live runs refresh every ~5 min)
 CHECKPOINT_SEC = int(os.environ.get("SCRAPER_CHECKPOINT_SEC", "600"))  # push progress to Drive this often
 BASE_URL = "https://www.googleapis.com/youtube/v3"
 
@@ -606,6 +606,8 @@ def pull_state():
 
 DATA_DIRS = ["comment_obs", "comment_text", "videos", "video_obs"]
 _last_checkpoint = [0.0]
+_last_lock_beat = [0.0]
+_lock_payload = [None]
 
 
 def push_results():
@@ -766,6 +768,13 @@ def run(yt=None):
         store.save_state(state)
         if text_seen is not None:
             store.save_text_seen(text_seen)
+        if _lock_payload[0] and time.monotonic() - _last_lock_beat[0] >= 300:
+            _last_lock_beat[0] = time.monotonic()
+            try:
+                _lock_payload[0]["started_at"] = iso(utcnow())   # refreshed = still alive
+                lock_write(_lock_payload[0])
+            except Exception as e:
+                print("lock refresh failed:", str(e)[:120], flush=True)
         maybe_checkpoint()
 
     try:
@@ -779,13 +788,15 @@ def run(yt=None):
                 age_h = (utcnow() - parse_ts(lock["started_at"])).total_seconds() / 3600
             except Exception:
                 age_h = 999
-            if age_h < LOCK_MAX_HOURS:
+            if age_h * 60 < LOCK_STALE_MIN:
                 status = "LOCKED"
                 note += f"another run in progress by {lock.get('runner')} since {lock.get('started_at')};"
                 raise RunLocked()
             note += f"stale lock from {lock.get('runner')} cleared;"
-        lock_write({"run_id": run_id, "runner": runner, "started_at": iso(started)})
+        _lock_payload[0] = {"run_id": run_id, "runner": runner, "started_at": iso(started)}
+        lock_write(_lock_payload[0])
         have_lock = True
+        _last_lock_beat[0] = time.monotonic()
         pull_state()
 
         key = get_secret("YT_API_KEY")

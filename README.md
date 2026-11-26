@@ -17,7 +17,7 @@ All runs follow the same fixed rules, in this order.
 4. **Fill.** Leftover quota goes to one pull of each look-back video, then a **one-time refresh** of each v1 video (oldest first). Neither ever joins the panel, and no video is pulled twice.
 5. **Report.** Prints one line starting `SCRAPER_STATUS=`, logs the run in Drive (`v2/runs.csv`) and adds a counts-only line to [logs/run_log.md](logs/run_log.md).
 
-Progress is **checkpointed to Drive every 10 minutes** (and the live log prints a heartbeat every 2), so a cancelled or crashed run loses at most the last few minutes; the next run continues from the last checkpoint. One side effect of a hard kill: the run's lock file stays on Drive for up to 4 hours and an immediate manual re-run stops with `LOCKED` — wait it out or delete `v2/run.lock` by hand.
+Progress is **checkpointed to Drive every 10 minutes** (and the live log prints a heartbeat every 2), so a cancelled or crashed run loses at most the last few minutes; the next run continues from the last checkpoint. One side effect of a hard kill: the run's lock file stays on Drive for up to 45 minutes and an immediate manual re-run stops with `LOCKED` — wait, or re-run with the "Clear a stale run.lock" box ticked (only when you are sure no run is going).
 
 Quota: up to 9,800 of the 10,000 daily units, plus up to 95 of the 100 daily search calls. Search calls have their own bucket under YouTube's current quota rules.
 

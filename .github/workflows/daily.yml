@@ -8,7 +8,12 @@ on:
     # 10:47 am Melbourne time. Co-authors: change this time in your fork (keep runs 3+ hours apart).
     - cron: "47 10 * * *"
       timezone: "Australia/Melbourne"
-  workflow_dispatch: {}          # "Run workflow" button for a manual run
+  workflow_dispatch:             # "Run workflow" button for a manual run
+    inputs:
+      force_clear_lock:
+        description: "Clear a stale run.lock first (only if you are SURE no run is going)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write                # only to commit the counts-only run log
@@ -43,6 +48,9 @@ jobs:
           mkdir -p ~/.config/rclone
           printf '[gdrive]\ntype = drive\nscope = drive\n' > ~/.config/rclone/rclone.conf
           rclone lsf gdrive: --max-depth 1 > /dev/null && echo "Google Drive connected."
+          if [ "${{ inputs.force_clear_lock }}" = "true" ]; then
+            rclone deletefile gdrive:v2/run.lock && echo "Stale lock cleared." || echo "No lock to clear."
+          fi
 
       - name: Run the scraper
         env:
