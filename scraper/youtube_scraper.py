@@ -672,6 +672,19 @@ def backfill_windows():
     return wins[::-1]
 
 
+_last_beat = [0.0]
+
+
+def beat(yt, counts):
+    """Progress line at most every 2 minutes, so a live log always shows movement."""
+    now = time.monotonic()
+    if now - _last_beat[0] >= 120:
+        _last_beat[0] = now
+        print(f"  ...working: units={yt.units} searches={counts['searches_daily'] + counts['searches_backfill']} "
+              f"first_pulls={counts['first_pulls']} polls={counts['polls']} "
+              f"backfill={counts['backfill_pulls']} legacy={counts['legacy_refreshed']}", flush=True)
+
+
 def new_text_only(rows, seen):
     """Keep a comment's text only if it is new or its updated_at changed (seen is updated)."""
     kept = []
@@ -882,6 +895,7 @@ def run(yt=None):
                 text_seen.pop(vid, None)
             counts["polls"] += 1
             n_done += 1
+            beat(yt, counts)
             if n_done % FLUSH_EVERY_N_VIDEOS == 0:
                 flush()
         store.write_part("video_obs", vobs)
@@ -919,6 +933,7 @@ def run(yt=None):
                     tasks.at[idx, "status"] = "single_done"
                 counts["first_pulls" if mode == "first_pull" else "backfill_pulls"] += 1
                 n_done += 1
+                beat(yt, counts)
                 if not os.environ.get("QUIET"):
                     print(f"  {mode} {n_done}: {vid} -> {r['n_comments']} comments ({r['reason'] or 'complete'})")
                 if n_done % FLUSH_EVERY_N_VIDEOS == 0:
@@ -949,6 +964,7 @@ def run(yt=None):
                                     "stop_reason": r["reason"], "n_comments": r["n_comments"],
                                     "run_id": run_id, "runner": runner})
                 counts["legacy_refreshed"] += 1
+                beat(yt, counts)
                 if len(legacy_rows) % FLUSH_EVERY_N_VIDEOS == 0:
                     flush(); store.append_csv("legacy_refresh.csv", legacy_rows); legacy_rows = []
             flush()

@@ -55,6 +55,7 @@ jobs:
           SCRAPER_REMOTE: "gdrive:"
           RUN_LOG_PATH: logs/run_log.md
           QUIET: "1"
+          PYTHONUNBUFFERED: "1"
         run: python -m scraper
 
       - name: Save the run log (counts only, no data)
