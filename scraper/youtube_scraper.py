@@ -83,6 +83,7 @@ BACKFILL_END = "2026-08-01"           # ... from here backwards to BACKFILL_STAR
 LEGACY_REFRESH = True                 # leftover units re-pull v1 videos once each (oldest first)
 
 LOCK_MAX_HOURS = 4   # a lock older than this is treated as stale (crashed run)
+CHECKPOINT_SEC = int(os.environ.get("SCRAPER_CHECKPOINT_SEC", "600"))  # push progress to Drive this often
 BASE_URL = "https://www.googleapis.com/youtube/v3"
 
 SP100_COMPANIES = [
@@ -603,11 +604,40 @@ def pull_state():
     _rclone("copy", REMOTE, DATA_DIR, "--max-depth", "1", *inc)
 
 
+DATA_DIRS = ["comment_obs", "comment_text", "videos", "video_obs"]
+_last_checkpoint = [0.0]
+
+
 def push_results():
-    """Copy everything this run wrote back to Drive. Never deletes anything on Drive."""
+    """Copy everything this run wrote back to Drive. Never deletes anything on Drive.
+
+    Data parts go first and the tracking files last, so the tracking files never
+    claim work whose data has not reached Drive. If a push is cut off partway,
+    the next run simply redoes the unclaimed work; duplicate snapshot rows from
+    such overlaps are removed in analysis (see DATA.md)."""
     if not REMOTE:
         return
-    _rclone("copy", V2_DIR, _remote_path("v2"), "--exclude", "run.lock")
+    for d in DATA_DIRS:
+        local = os.path.join(V2_DIR, d)
+        if os.path.isdir(local):
+            _rclone("copy", local, _remote_path("v2", d))
+    _rclone("copy", V2_DIR, _remote_path("v2"), "--max-depth", "1",
+            "--exclude", "run.lock", "--exclude", "*.tmp.parquet")
+
+
+def maybe_checkpoint():
+    """Push progress to Drive every CHECKPOINT_SEC seconds, so a killed run
+    loses at most that much work. rclone only transfers new or changed files."""
+    if not REMOTE:
+        return
+    now = time.monotonic()
+    if now - _last_checkpoint[0] >= CHECKPOINT_SEC:
+        _last_checkpoint[0] = now
+        try:
+            push_results()
+            print(f"  ...checkpoint saved to Drive", flush=True)
+        except Exception as e:
+            print(f"  checkpoint failed (will retry next interval): {str(e)[:120]}", flush=True)
 
 
 def append_public_log(summary):
@@ -736,6 +766,7 @@ def run(yt=None):
         store.save_state(state)
         if text_seen is not None:
             store.save_text_seen(text_seen)
+        maybe_checkpoint()
 
     try:
         ensure_drive()
@@ -979,6 +1010,14 @@ def run(yt=None):
     except QuotaExceeded:
         status = "QUOTA_STOP"
         note += "youtube_says_quota_used_up;"
+        try:
+            if store is not None and tasks is not None:
+                flush()
+        except Exception:
+            pass
+    except (KeyboardInterrupt, SystemExit):
+        status = "CANCELLED"
+        note += "run_cancelled;"
         try:
             if store is not None and tasks is not None:
                 flush()
