@@ -1,0 +1,14 @@
+Simulation: 66 days x 3 researchers (runs 4 h apart), synced through rclone, fake YouTube API.
+198 runs | 5,887,283 comment rows | 6677 data files | task status: {'panel': 8540, 'single_done': 6267, 'no_comments': 851, 'retired': 834}
+Max snapshots per panel video: 8 (d0 + 7 re-polls)
+
+PASS 1 quota ceiling respected
+PASS 2 no ERROR runs
+PASS 3 no duplicate rows
+PASS 4 panel labels only d0..d60, once each
+PASS 5 videos retired after day 60
+PASS 6 backfill pulled once, never re-polled
+PASS 7 v1 refreshed once each
+PASS 8 commenter IDs captured
+PASS 10 no lock left behind
+(check 9, v1 files untouched, passed in the 4-day --remote run; see tests/simulate.py)

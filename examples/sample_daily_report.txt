@@ -1,0 +1,12 @@
+Example of the last line a daily run prints (from a simulated run, fake API):
+
+SCRAPER_STATUS=OK_QUOTA_USED runner=Sam units_used=9800 units_unused=0 panel_units=3083 search_calls=95 searches_daily=95 searches_backfill=0 new_videos=124 backfill_videos=0 first_pulls=124 polls=993 retired=147 backfill_pulls=0 legacy_refreshed=212 queued_new=0 queued_backfill=0 api_errors=0 note=search_stop:BudgetReached;
+
+How to read it:
+  units_used / units_unused   quota spent / left of the 9,800 ceiling
+  panel_units                 quota spent on panel re-polls (cap 4,000)
+  new_videos / first_pulls    videos found today / given their day-0 pull
+  polls / retired             panel re-polls done / videos that finished day 60
+  backfill_pulls              one-off pulls of older (look-back) videos
+  legacy_refreshed            v1 videos given their one-time refresh
+  queued_new                  new videos waiting for a first pull (0 = caught up)
