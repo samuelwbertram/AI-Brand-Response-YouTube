@@ -30,6 +30,7 @@
 | runs.csv | One row per run: who, when, status, units used | runner, status, units_used, units_unused |
 | status.json | The latest run's summary | |
 | thread_state.parquet | Internal: last reply counts for panel videos | |
+| text_state.parquet | Internal: which comment versions' text is already stored (panel videos) | |
 | run.lock | Exists only while a run is in progress | |
 
 ## Analysis notes

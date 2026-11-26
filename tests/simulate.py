@@ -79,6 +79,8 @@ v2 = os.path.join(drive, "v2")
 tasks = pd.read_parquet(os.path.join(v2, "tasks.parquet"))
 obs = pd.concat([pd.read_parquet(p) for p in glob.glob(os.path.join(v2, "comment_obs", "*.parquet"))])
 lr = pd.read_csv(os.path.join(v2, "legacy_refresh.csv"))
+txt = pd.concat([pd.read_parquet(p, columns=["comment_id", "comment_updated_at"])
+                 for p in glob.glob(os.path.join(v2, "comment_text", "*.parquet"))])
 daily = set(tasks[tasks.source == "daily"].video_id)
 backfill = set(tasks[tasks.source == "backfill"].video_id)
 panel_obs = obs[obs.video_id.isin(daily)]
@@ -96,8 +98,10 @@ checks = {
     "8 commenter IDs captured": obs["author_channel_id"].notna().all(),
     "9 v1 files untouched": all(os.path.getmtime(os.path.join(drive, f)) == t for f, t in v1_before.items()),
     "10 no lock left behind": not os.path.exists(os.path.join(v2, "run.lock")),
+    "11 text stored once per comment version": not txt[~txt.comment_id.str.startswith("legacy")]
+                                               .duplicated(["comment_id", "comment_updated_at"]).any(),
 }
-print(f"\n{len(df)} runs, {len(obs):,} comment rows, task status: {tasks.status.value_counts().to_dict()}")
+print(f"\n{len(df)} runs, {len(obs):,} comment rows, {len(txt):,} text rows, task status: {tasks.status.value_counts().to_dict()}")
 for name, ok in checks.items():
     print(("PASS " if ok else "FAIL ") + name)
 shutil.rmtree(root, ignore_errors=True)

@@ -91,6 +91,8 @@ class FakeYouTube:
         if ep == "comments":
             pid = params["parentId"]
             return Resp(200, {"items": [{"id": f"{pid}.r{j}", "snippet": {"authorChannelId": {"value": "UCx"},
-                                                                       "likeCount": 0, "textDisplay": "reply"}}
+                                                                       "likeCount": 0, "textDisplay": "reply",
+                                                                       "publishedAt": "2026-11-01T00:00:00Z",
+                                                                       "updatedAt": "2026-11-01T00:00:00Z"}}
                                         for j in range(8)]})
         return Resp(404, text="not found")

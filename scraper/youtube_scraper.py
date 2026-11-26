@@ -488,6 +488,24 @@ class Store:
         df.to_parquet(tmp, index=False)
         os.replace(tmp, self.path("thread_state.parquet"))
 
+    def load_text_seen(self):
+        """comment_id -> updated_at for panel videos, so text is stored once (and again only if edited)."""
+        p = self.path("text_state.parquet")
+        seen = {}
+        if os.path.exists(p):
+            for r in pd.read_parquet(p).itertuples():
+                u = r.comment_updated_at
+                seen.setdefault(r.video_id, {})[r.comment_id] = "" if pd.isna(u) else str(u)
+        return seen
+
+    def save_text_seen(self, seen):
+        rows = [{"video_id": v, "comment_id": c, "comment_updated_at": u}
+                for v, d in seen.items() for c, u in d.items()]
+        df = pd.DataFrame(rows, columns=["video_id", "comment_id", "comment_updated_at"]).astype("string")
+        tmp = self.path("text_state.tmp.parquet")
+        df.to_parquet(tmp, index=False)
+        os.replace(tmp, self.path("text_state.parquet"))
+
     def known_video_ids(self):
         ids = set()
         if os.path.exists(LEGACY_VIDEOS_FILE):
@@ -514,7 +532,7 @@ def legacy_last_search():
 
 import subprocess
 
-STATE_FILES = ["tasks.parquet", "thread_state.parquet", "search_log.csv",
+STATE_FILES = ["tasks.parquet", "thread_state.parquet", "text_state.parquet", "search_log.csv",
                "legacy_refresh.csv", "runs.csv"]
 LEGACY_FILES = ["youtube_candidate_videos.csv", "completed_queries.csv"]
 
@@ -654,6 +672,18 @@ def backfill_windows():
     return wins[::-1]
 
 
+def new_text_only(rows, seen):
+    """Keep a comment's text only if it is new or its updated_at changed (seen is updated)."""
+    kept = []
+    for r in rows:
+        u = r.get("comment_updated_at") or ""
+        if seen.get(r["comment_id"]) == u:
+            continue
+        seen[r["comment_id"]] = u
+        kept.append(r)
+    return kept
+
+
 def one_pull(yt, vid, label, mode, run_id):
     """Full pull (up to MAX_COMMENTS_FIRST_PULL newest + all replies)."""
     ctx = {"run_id": run_id, "scraped_at": iso(utcnow()), "poll_label": label,
@@ -678,7 +708,7 @@ def run(yt=None):
     store = None
     have_lock = False
     panel_units = 0
-    tasks = state = None
+    tasks = state = text_seen = None
     out = {"obs": [], "text": [], "state": {}}
     ran_out_of_units = False
 
@@ -690,6 +720,8 @@ def run(yt=None):
         out = {"obs": [], "text": [], "state": {}}
         store.save_tasks(tasks)
         store.save_state(state)
+        if text_seen is not None:
+            store.save_text_seen(text_seen)
 
     try:
         ensure_drive()
@@ -720,6 +752,7 @@ def run(yt=None):
         if "source" not in tasks.columns:
             tasks["source"] = "daily"
         state = store.load_state()
+        text_seen = store.load_text_seen()
         known = store.known_video_ids()
 
         # ---------------- 1. DISCOVER ----------------
@@ -836,7 +869,8 @@ def run(yt=None):
             for row in vid_out["obs"]:
                 row["pull_complete"] = r1["complete"]
                 row["pull_stop_reason"] = r1["reason"]
-            out["obs"] += vid_out["obs"]; out["text"] += vid_out["text"]
+            out["obs"] += vid_out["obs"]
+            out["text"] += new_text_only(vid_out["text"], text_seen.setdefault(vid, {}))
             state.setdefault(vid, {}).update(vid_out["state"])
             tasks.at[idx, "next_poll_idx"] = k + 1
             tasks.at[idx, "last_polled_at"] = iso(utcnow())
@@ -844,6 +878,7 @@ def run(yt=None):
                 tasks.at[idx, "status"] = "retired"
                 counts["retired"] += 1
                 state.pop(vid, None)
+                text_seen.pop(vid, None)
             counts["polls"] += 1
             n_done += 1
             if n_done % FLUSH_EVERY_N_VIDEOS == 0:
@@ -868,7 +903,9 @@ def run(yt=None):
                     ran_out_of_units = True
                     tasks.at[idx, "attempts"] = int(t["attempts"]) + 1
                     break  # partial pull discarded; redone next run under the same snapshot_id
-                out["obs"] += vid_out["obs"]; out["text"] += vid_out["text"]
+                out["obs"] += vid_out["obs"]
+                seen_v = {}
+                out["text"] += new_text_only(vid_out["text"], seen_v)
                 tasks.at[idx, "first_pull_at"] = ctx["scraped_at"]
                 tasks.at[idx, "last_polled_at"] = ctx["scraped_at"]
                 if r["reason"] in ("comments_disabled", "not_found"):
@@ -876,6 +913,7 @@ def run(yt=None):
                 elif mode == "first_pull":
                     tasks.at[idx, "status"] = "panel"
                     state[vid] = dict(vid_out["state"])
+                    text_seen[vid] = seen_v
                 else:
                     tasks.at[idx, "status"] = "single_done"
                 counts["first_pulls" if mode == "first_pull" else "backfill_pulls"] += 1
@@ -903,7 +941,8 @@ def run(yt=None):
                 if r["reason"] == "budget":
                     ran_out_of_units = True
                     break
-                out["obs"] += vid_out["obs"]; out["text"] += vid_out["text"]
+                out["obs"] += vid_out["obs"]
+                out["text"] += new_text_only(vid_out["text"], {})
                 legacy_rows.append({"video_id": vid, "company": getattr(t, "company", None),
                                     "refreshed_at": ctx["scraped_at"], "complete": r["complete"],
                                     "stop_reason": r["reason"], "n_comments": r["n_comments"],

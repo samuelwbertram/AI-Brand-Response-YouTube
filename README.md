@@ -43,7 +43,7 @@ Quota: up to 9,800 of the 10,000 daily units, plus up to 95 of the 100 daily sea
 
 Every check uses a **fake YouTube API** (no keys, no quota, no Drive) and runs automatically on each code change (the **Tests** workflow).
 
-- **`tests/simulate.py`** runs 66 simulated days for 1 or 3 researchers, syncing through rclone exactly as on GitHub. It checks: the quota ceiling is never exceeded; no duplicate rows; panel videos get only d0, d1, d2, d3, d7, d14, d30, d60, once each, then retire; look-back and v1 videos are pulled exactly once and never re-polled; commenter IDs are always captured; v1 files are never modified; no lock is left behind.
+- **`tests/simulate.py`** runs 66 simulated days for 1 or 3 researchers, syncing through rclone exactly as on GitHub. It checks: the quota ceiling is never exceeded; no duplicate rows; panel videos get only d0, d1, d2, d3, d7, d14, d30, d60, once each, then retire; look-back and v1 videos are pulled exactly once and never re-polled; commenter IDs are always captured; v1 files are never modified; no lock is left behind; comment text is stored once per version.
 
   ```
   pip install -r requirements.txt     # plus rclone for --remote
