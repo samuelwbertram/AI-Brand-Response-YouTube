@@ -8,7 +8,7 @@ on:
     # 23:47 UTC = 10:47 am Melbourne in summer (AEDT), 9:47 am in winter (AEST).
     # Written in UTC because GitHub skipped the timezone-keyed schedule.
     # Co-authors: change this time in your fork (keep runs 3+ hours apart).
-    - cron: "47 23 * * *"
+    - cron: "52 9 * * *"   # TEMP schedule test - revert to 47 23
   workflow_dispatch:             # "Run workflow" button for a manual run
     inputs:
       force_clear_lock:
