@@ -52,11 +52,16 @@ V2_DIR = os.path.join(DATA_DIR, "v2")
 LEGACY_VIDEOS_FILE = os.path.join(DATA_DIR, "youtube_candidate_videos.csv")
 LEGACY_DONE_QUERIES_FILE = os.path.join(DATA_DIR, "completed_queries.csv")
 
-# Quota: the default shared bucket is 10,000 units/day (resets midnight Pacific).
-# search.list uses its own bucket of 100 calls/day.
-UNIT_CEILING = 9800          # stop all non-search calls here (200 spare)
+# Quota: the default shared pool is 10,000 units/day (resets midnight Pacific).
+# On this project each search.list call ALSO draws 100 units from the shared
+# pool, on top of its separate 100-calls/day search bucket (verified
+# empirically 27 Nov 2026: 95 searches exhausted the whole day's quota before
+# comment pulls began). Searches are therefore budgeted in units too.
+UNIT_CEILING = 9800          # stop all calls here (200 spare)
 PANEL_BUDGET = 4000          # max units the re-poll panel may use per run
-SEARCH_CALLS_MAX = 95        # of the 100/day search bucket
+SEARCH_UNIT_COST = 100       # shared-pool units one search.list call costs
+SEARCH_UNITS_BUDGET = 3000   # max units per run on discovery (= 30 searches)
+SEARCH_CALLS_MAX = 95        # secondary cap: the 100-calls/day search bucket
 
 # Discovery
 MAX_VIDEOS_PER_QUERY = 50
@@ -169,13 +174,16 @@ class YouTubeClient:
         self.session = session or requests.Session()
         self.units = 0
         self.search_calls = 0
+        self.search_units = 0
         self.errors = 0
         self.phase_limit = UNIT_CEILING
 
     def get(self, endpoint, params):
         is_search = endpoint == "search"
         if is_search:
-            if self.search_calls >= SEARCH_CALLS_MAX:
+            if (self.search_calls >= SEARCH_CALLS_MAX
+                    or self.search_units + SEARCH_UNIT_COST > SEARCH_UNITS_BUDGET
+                    or self.units + SEARCH_UNIT_COST > UNIT_CEILING):
                 raise BudgetReached("search")
         elif self.units >= min(self.phase_limit, UNIT_CEILING):
             raise BudgetReached(endpoint)
@@ -191,6 +199,8 @@ class YouTubeClient:
                 time.sleep(2 ** attempt)
                 continue
             if response.status_code in (429, 500, 502, 503, 504):
+                if response.status_code == 429 and "uota" in (response.text or ""):
+                    break   # quota exhaustion, not a transient blip: retrying only burns quota
                 print(f"    HTTP {response.status_code}, retry {attempt + 1}/4")
                 time.sleep(2 ** attempt)
                 continue
@@ -199,6 +209,8 @@ class YouTubeClient:
         # every attempted call counts against quota
         if is_search:
             self.search_calls += 1
+            self.search_units += SEARCH_UNIT_COST
+            self.units += SEARCH_UNIT_COST
         else:
             self.units += 1
 
@@ -209,7 +221,8 @@ class YouTubeClient:
             return response.json(), None
 
         body = response.text
-        if response.status_code == 403 and ("quotaExceeded" in body or "dailyLimitExceeded" in body):
+        if response.status_code in (403, 429) and (
+                "quotaExceeded" in body or "dailyLimitExceeded" in body or "Quota exceeded" in body):
             if is_search:
                 raise SearchQuotaExceeded()
             raise QuotaExceeded()
@@ -1106,6 +1119,7 @@ def run(yt=None):
                        minutes=round((finished - started).total_seconds() / 60, 1), status=status,
                        units_used=units, units_unused=max(0, UNIT_CEILING - units) if status != "LOCKED" else None,
                        panel_units=panel_units, search_calls=search_calls,
+                       search_units=getattr(yt, "search_units", 0),
                        api_errors=getattr(yt, "errors", 0), note=note, **counts)
         try:
             if store is not None:
@@ -1140,7 +1154,7 @@ def run(yt=None):
                 drive.flush_and_unmount()
         except Exception:
             pass
-        keys = ["status", "runner", "units_used", "units_unused", "panel_units", "search_calls",
+        keys = ["status", "runner", "units_used", "units_unused", "panel_units", "search_calls", "search_units",
                 "searches_daily", "searches_backfill", "new_videos", "backfill_videos", "first_pulls",
                 "polls", "retired", "backfill_pulls", "legacy_refreshed", "queued_new",
                 "queued_backfill", "api_errors", "note"]
