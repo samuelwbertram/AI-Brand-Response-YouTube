@@ -210,8 +210,10 @@ def load_v1(tmp):
         rclone("copy", f"{REMOTE}youtube_comments.csv", str(tmp))
         stage = "raw_v1_comments_staging"
         first = True
+        bad = []   # malformed lines (e.g. a stray quote) are skipped and counted, not loaded
         for chunk in pd.read_csv(tmp / "youtube_comments.csv", dtype=str, keep_default_na=False,
-                                 na_values=[""], chunksize=V1_CHUNK_ROWS):
+                                 na_values=[""], chunksize=V1_CHUNK_ROWS, engine="python",
+                                 on_bad_lines=lambda line: bad.append(1)):
             chunk = detect.add_flags(chunk, reply_col="is_reply")
             chunk["_file"] = "youtube_comments.csv"
             for c in chunk.columns:
@@ -224,7 +226,7 @@ def load_v1(tmp):
         client.query(f"CREATE OR REPLACE TABLE `{DS}.raw_v1_comments` AS SELECT * FROM `{DS}.{stage}`").result()
         client.delete_table(f"{DS}.{stage}", not_found_ok=True)
         (tmp / "youtube_comments.csv").unlink(missing_ok=True)
-        log("raw_v1_comments: swapped in")
+        log(f"raw_v1_comments: swapped in ({len(bad)} malformed lines skipped)")
     return done
 
 
