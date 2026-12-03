@@ -1,5 +1,5 @@
 -- AI Brand Response - YouTube data: BigQuery views (dataset `youtube`).
--- The loader (loader/bq_load.py) runs this file after every load; {ds} = project.dataset.
+-- The loader (loader/bq_load.py) runs this file after every load. {ds} = project.dataset.
 -- Call-out flags come from loader/detect.py, a port of Muru's flag_ai_comments.R.
 -- They are keyword matches, not yet checked by hand.
 
@@ -54,7 +54,7 @@ LEFT JOIN `{ds}.videos` v USING (video_id);
 
 -- callouts: comments calling another comment or commenter AI or a bot, linked to their target.
 --   Muru's rule: a reply starting with @handle targets the latest earlier comment in the thread
---   by that handle; otherwise the thread's top-level comment. Top-level call-outs have no target.
+--   by that handle, otherwise the thread's top-level comment. Top-level call-outs have no target.
 CREATE OR REPLACE VIEW `{ds}.callouts` AS
 WITH c AS (SELECT * FROM `{ds}.comments` WHERE accuse_comment),
 th AS (
