@@ -89,15 +89,25 @@ SELECT comment_id, thread_id, published_at, author, author_channel_id, comment_t
 FROM `{ds}.comments`
 WHERE is_reply;
 
--- like_paths: v2 panel comments, likes and replies at the first pull (d0) and the d7 / d30 re-polls
+-- like_paths: v2 panel comments, likes and replies at the first pull (d0) and each re-poll
 CREATE OR REPLACE VIEW `{ds}.like_paths` AS
 SELECT comment_id, ANY_VALUE(video_id) AS video_id,
-       MAX(IF(poll_label = 'd0', SAFE_CAST(like_count AS INT64), NULL)) AS likes_d0,
-       MAX(IF(poll_label = 'd7', SAFE_CAST(like_count AS INT64), NULL)) AS likes_d7,
-       MAX(IF(poll_label = 'd30', SAFE_CAST(like_count AS INT64), NULL)) AS likes_d30,
+       MAX(IF(poll_label = 'd0', like_count, NULL)) AS likes_d0,
+       MAX(IF(poll_label = 'd1', like_count, NULL)) AS likes_d1,
+       MAX(IF(poll_label = 'd2', like_count, NULL)) AS likes_d2,
+       MAX(IF(poll_label = 'd3', like_count, NULL)) AS likes_d3,
+       MAX(IF(poll_label = 'd7', like_count, NULL)) AS likes_d7,
+       MAX(IF(poll_label = 'd14', like_count, NULL)) AS likes_d14,
+       MAX(IF(poll_label = 'd30', like_count, NULL)) AS likes_d30,
+       MAX(IF(poll_label = 'd60', like_count, NULL)) AS likes_d60,
        MAX(IF(poll_label = 'd0', SAFE_CAST(total_reply_count AS INT64), NULL)) AS replies_d0,
+       MAX(IF(poll_label = 'd1', SAFE_CAST(total_reply_count AS INT64), NULL)) AS replies_d1,
+       MAX(IF(poll_label = 'd2', SAFE_CAST(total_reply_count AS INT64), NULL)) AS replies_d2,
+       MAX(IF(poll_label = 'd3', SAFE_CAST(total_reply_count AS INT64), NULL)) AS replies_d3,
        MAX(IF(poll_label = 'd7', SAFE_CAST(total_reply_count AS INT64), NULL)) AS replies_d7,
-       MAX(IF(poll_label = 'd30', SAFE_CAST(total_reply_count AS INT64), NULL)) AS replies_d30
+       MAX(IF(poll_label = 'd14', SAFE_CAST(total_reply_count AS INT64), NULL)) AS replies_d14,
+       MAX(IF(poll_label = 'd30', SAFE_CAST(total_reply_count AS INT64), NULL)) AS replies_d30,
+       MAX(IF(poll_label = 'd60', SAFE_CAST(total_reply_count AS INT64), NULL)) AS replies_d60
 FROM `{ds}.raw_comment_obs`
 WHERE pull_mode IN ('first_pull', 'repoll_time')
 GROUP BY comment_id
