@@ -40,3 +40,11 @@
 - **Disappeared comments:** a comment in one complete snapshot (`pull_complete = True`) that's missing from the next complete snapshot. YouTube doesn't say whether the author deleted it or a filter removed it.
 - **Deduplication:** keep one row per (`snapshot_id`, `pull_mode`, `comment_id`). A crash can occasionally repeat one.
 - **Files** are Parquet or CSV. Data dirs have monthly subfolders; `pd.read_parquet("v2/comment_obs")` reads them recursively.
+
+## BigQuery copy (from 3 Dec 2026)
+
+The workflow **YouTube – load into BigQuery** copies new v2 files (and the v1 files, once) into the
+BigQuery dataset `ai-brand-response.youtube` after every daily scrape. Comment text gets Muru's
+call-out flags on the way in (`loader/detect.py`, a port of `flag_ai_comments.R`). Views:
+`videos`, `comments`, `callouts` (with the linked target), `responders` (brand-name and video-owner
+replies) and `like_paths` (likes and replies at d0 / d7 / d30). Drive stays the master copy.

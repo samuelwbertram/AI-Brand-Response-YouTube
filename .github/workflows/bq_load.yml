@@ -1,0 +1,62 @@
+name: YouTube – load into BigQuery
+
+# Runs after each daily scrape, and can be started by hand (Actions > this workflow > Run).
+# Loads only the Drive files BigQuery doesn't have yet, so a missed run catches up next time.
+# Logs in to Google Cloud without a key (Workload Identity Federation, same as the Steam repo).
+on:
+  workflow_run:
+    workflows: ["Daily scrape"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      reflag:
+        description: "Re-apply the call-out rules (loader/detect.py) to all stored text"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write        # keyless Google Cloud login
+
+concurrency:
+  group: bq-load
+  cancel-in-progress: false
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -q -r requirements.txt "google-cloud-bigquery>=3.25" "db-dtypes>=1.2"
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/195316608632/locations/global/workloadIdentityPools/github/providers/github-repos
+          service_account: github-loader@ai-brand-response.iam.gserviceaccount.com
+
+      - name: Install rclone
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+
+      # Same Drive connection as the daily scrape: the youtube_factcheck folder only.
+      - name: Connect to Google Drive
+        env:
+          RCLONE_DRIVE_TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+          RCLONE_DRIVE_ROOT_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+        run: |
+          mkdir -p ~/.config/rclone
+          printf '[gdrive]\ntype = drive\nscope = drive\n' > ~/.config/rclone/rclone.conf
+          rclone lsf gdrive: --max-depth 1 > /dev/null && echo "Google Drive connected."
+
+      - name: Load new files into BigQuery
+        env:
+          RCLONE_DRIVE_TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
+          RCLONE_DRIVE_ROOT_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          BQ_REFLAG: ${{ inputs.reflag == true && '1' || '0' }}
+          PYTHONUNBUFFERED: "1"
+        run: python -m loader.bq_load
