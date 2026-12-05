@@ -53,6 +53,16 @@ From then on it runs daily on its schedule with your computer off. GitHub emails
 
 ---
 
+## Part B0: the quick way for a co-author — add your key to Sam's run (~10 min)
+
+No GitHub, no terminal. Your key is added to Sam's daily run, which uses each key in turn, so every key adds a full day of quota.
+
+1. **Make a key** (step A1 above, with your own Google account). Google asks you to turn on 2-step verification first.
+2. **Give it to Sam privately.** Paste it into a new Google Doc and share that Doc with Sam only. Don't email it.
+3. **Sam adds it** as a repository secret: `YT_API_KEY_2` (or `YT_API_KEY_3`), then deletes the Doc.
+
+That's all. If you ever want to stop, delete the key in Google Cloud (APIs & Services → Credentials) and tell Sam.
+
 ## Part B: a co-author running their own copy
 
 Every researcher uses **their own** API key and Drive token, kept in **their own** fork. Nobody's credentials ever pass through anyone else. The shared Drive tracking files mean your run picks up wherever the previous person's stopped — nothing is collected twice.

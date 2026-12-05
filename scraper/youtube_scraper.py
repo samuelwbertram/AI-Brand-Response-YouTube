@@ -57,8 +57,13 @@ LEGACY_DONE_QUERIES_FILE = os.path.join(DATA_DIR, "completed_queries.csv")
 # pool, on top of its separate 100-calls/day search bucket (verified
 # empirically 27 Nov 2026: 95 searches exhausted the whole day's quota before
 # comment pulls began). Searches are therefore budgeted in units too.
-UNIT_CEILING = 9800          # stop all calls here (200 spare)
-PANEL_BUDGET = 4000          # max units the re-poll panel may use per run
+UNIT_CEILING = 9800          # stop all calls here (200 spare) -- PER KEY
+PANEL_BUDGET = 4000          # max units the re-poll panel may use per run -- PER KEY
+# Extra keys: the run reads YT_API_KEY plus YT_API_KEY_2 ... YT_API_KEY_5 (any that are set).
+# It uses one key until that key's day is spent, then moves to the next, so the day's
+# ceiling and the panel budget grow with the number of keys. Searches keep one shared budget.
+EXTRA_KEY_NAMES = ["YT_API_KEY_2", "YT_API_KEY_3", "YT_API_KEY_4", "YT_API_KEY_5"]
+MAX_RUN_MIN = int(os.environ.get("SCRAPER_MAX_RUN_MIN", "270"))  # stop making calls after this (job limit is 330)
 SEARCH_UNIT_COST = 100       # shared-pool units one search.list call costs
 SEARCH_UNITS_BUDGET = 3000   # max units per run on discovery (= 30 searches)
 SEARCH_CALLS_MAX = 95        # secondary cap: the 100-calls/day search bucket
@@ -170,24 +175,74 @@ class RunLocked(Exception):
 
 class YouTubeClient:
     def __init__(self, api_key, session=None):
-        self.api_key = api_key
+        keys = api_key if isinstance(api_key, (list, tuple)) else [api_key]
+        self.keys = [k for k in keys if k]
+        if not self.keys:
+            raise RuntimeError("NO_API_KEY")
+        self.key_idx = 0
+        self.key_units = [0] * len(self.keys)   # units charged to each key this run
+        self.key_switches = 0
         self.session = session or requests.Session()
         self.units = 0
         self.search_calls = 0
         self.search_units = 0
         self.errors = 0
-        self.phase_limit = UNIT_CEILING
+        self.started = time.monotonic()
+        self.phase_limit = self.ceiling
+
+    @property
+    def n_keys(self):
+        return len(self.keys)
+
+    @property
+    def ceiling(self):
+        """The day's unit ceiling across all keys."""
+        return UNIT_CEILING * self.n_keys
+
+    @property
+    def api_key(self):
+        return self.keys[self.key_idx]
+
+    def _next_key(self, spent_by_youtube=False):
+        """Move to the next key with room left. Returns False if none is left."""
+        if spent_by_youtube:
+            self.key_units[self.key_idx] = UNIT_CEILING
+        for j in range(self.key_idx + 1, self.n_keys):
+            if self.key_units[j] < UNIT_CEILING:
+                self.key_idx = j
+                self.key_switches += 1
+                print(f"    switching to API key {j + 1} of {self.n_keys}", flush=True)
+                return True
+        return False
 
     def get(self, endpoint, params):
         is_search = endpoint == "search"
+        cost = SEARCH_UNIT_COST if is_search else 1
+        if MAX_RUN_MIN and time.monotonic() - self.started > MAX_RUN_MIN * 60:
+            raise BudgetReached("time")
         if is_search:
             if (self.search_calls >= SEARCH_CALLS_MAX
                     or self.search_units + SEARCH_UNIT_COST > SEARCH_UNITS_BUDGET
-                    or self.units + SEARCH_UNIT_COST > UNIT_CEILING):
+                    or self.units + SEARCH_UNIT_COST > self.ceiling):
                 raise BudgetReached("search")
-        elif self.units >= min(self.phase_limit, UNIT_CEILING):
+        elif self.units >= min(self.phase_limit, self.ceiling):
             raise BudgetReached(endpoint)
+        # this key's own day is spent -> next key, or stop
+        if self.key_units[self.key_idx] + cost > UNIT_CEILING and not self._next_key():
+            raise BudgetReached("all_keys")
 
+        try:
+            return self._call(endpoint, params, is_search, cost)
+        except (QuotaExceeded, SearchQuotaExceeded):
+            # YouTube says this key is spent: try the next key once per remaining key
+            while self._next_key(spent_by_youtube=True):
+                try:
+                    return self._call(endpoint, params, is_search, cost)
+                except (QuotaExceeded, SearchQuotaExceeded):
+                    continue
+            raise
+
+    def _call(self, endpoint, params, is_search, cost):
         params = dict(params)
         params["key"] = self.api_key
         response = None
@@ -210,9 +265,8 @@ class YouTubeClient:
         if is_search:
             self.search_calls += 1
             self.search_units += SEARCH_UNIT_COST
-            self.units += SEARCH_UNIT_COST
-        else:
-            self.units += 1
+        self.units += cost
+        self.key_units[self.key_idx] += cost
 
         if response is None:
             self.errors += 1
@@ -704,6 +758,17 @@ def ensure_drive():
         raise RuntimeError("DRIVE_NOT_MOUNTED")
 
 
+def all_keys():
+    """YT_API_KEY first, then any extra keys that are set (blank ones are skipped)."""
+    keys = [get_secret("YT_API_KEY")] + [get_secret(n) for n in EXTRA_KEY_NAMES]
+    out = []
+    for k in keys:
+        k = (k or "").strip()
+        if k and k not in out:
+            out.append(k)
+    return out
+
+
 def get_secret(name, default=None):
     val = os.environ.get(name)
     if val:
@@ -813,7 +878,7 @@ def run(yt=None):
 
         # ---------------- SMOKE TEST (setup check, ~1 quota unit) ----------------
         if os.environ.get("SCRAPER_SMOKE") == "1":
-            yt = yt or YouTubeClient(get_secret("YT_API_KEY"))
+            yt = yt or YouTubeClient(all_keys())
             data, err = yt.get("videos", {"part": "id", "id": "jNQXAC9IVRw", "maxResults": 1})
             if data is None:
                 raise RuntimeError(f"SMOKE_KEY_FAILED: {err}")
@@ -859,10 +924,11 @@ def run(yt=None):
         _last_lock_beat[0] = time.monotonic()
         pull_state()
 
-        key = get_secret("YT_API_KEY")
-        if yt is None and not key:
+        keys = all_keys()
+        if yt is None and not keys:
             raise RuntimeError("NO_API_KEY: add YT_API_KEY (Colab Secrets, or GitHub repository secret)")
-        yt = yt or YouTubeClient(key)
+        yt = yt or YouTubeClient(keys)
+        note += f"keys={yt.n_keys};"
         store = Store(run_id)
         tasks = store.load_tasks()
         if "source" not in tasks.columns:
@@ -955,7 +1021,7 @@ def run(yt=None):
         due_rows.sort()  # most overdue first
 
         panel_start_units = yt.units
-        yt.phase_limit = yt.units + PANEL_BUDGET
+        yt.phase_limit = yt.units + PANEL_BUDGET * yt.n_keys
         vobs = []
         if due_rows:
             try:
@@ -1006,7 +1072,7 @@ def run(yt=None):
 
         # ---------------- 3. NEW VIDEOS (daily) -> join panel ----------------
         # ---------------- 4a. FILL: backfill videos (one pull, no panel) ----
-        yt.phase_limit = UNIT_CEILING
+        yt.phase_limit = yt.ceiling
         new_q = tasks[(tasks["status"] == "new") & (tasks["source"] == "daily")] \
             .sort_values("discovered_at", ascending=False)
         bf_q = tasks[(tasks["status"] == "new") & (tasks["source"] == "backfill")] \
@@ -1113,11 +1179,13 @@ def run(yt=None):
         traceback.print_exc()
     finally:
         finished = utcnow()
+        if getattr(yt, "key_switches", 0):
+            note += f"key_switches={yt.key_switches};"
         units = getattr(yt, "units", 0)
         search_calls = getattr(yt, "search_calls", 0)
         summary = dict(run_id=run_id, runner=runner, started_at=iso(started), finished_at=iso(finished),
                        minutes=round((finished - started).total_seconds() / 60, 1), status=status,
-                       units_used=units, units_unused=max(0, UNIT_CEILING - units) if status != "LOCKED" else None,
+                       units_used=units, units_unused=max(0, getattr(yt, "ceiling", UNIT_CEILING) - units) if status != "LOCKED" else None,
                        panel_units=panel_units, search_calls=search_calls,
                        search_units=getattr(yt, "search_units", 0),
                        api_errors=getattr(yt, "errors", 0), note=note, **counts)

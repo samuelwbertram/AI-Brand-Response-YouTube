@@ -20,6 +20,8 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq rclone
       - name: Lock (local and through rclone)
         run: QUIET=1 python tests/test_lock.py && QUIET=1 python tests/test_lock.py --remote
+      - name: Several API keys (one used after another)
+        run: QUIET=1 python tests/test_multikey.py
       - name: 66 days, 1 researcher, through rclone (rules incl. retirement)
         run: QUIET=1 python tests/simulate.py --days 66 --runners 1 --remote
       - name: 10 days, 3 researchers, through rclone (shared queue, no double-ups)

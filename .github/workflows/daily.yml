@@ -57,6 +57,10 @@ jobs:
       - name: Run the scraper
         env:
           YT_API_KEY: ${{ secrets.YT_API_KEY }}
+          # Co-authors' keys (optional; blank ones are skipped). The run moves to the next
+          # key when one runs out, so each extra key adds a full day's quota.
+          YT_API_KEY_2: ${{ secrets.YT_API_KEY_2 }}
+          YT_API_KEY_3: ${{ secrets.YT_API_KEY_3 }}
           # SCRAPER_RUNNER_NAME, not RUNNER_NAME: GitHub's runners set RUNNER_NAME themselves
           SCRAPER_RUNNER_NAME: ${{ secrets.RUNNER_NAME }}
           RCLONE_DRIVE_TOKEN: ${{ secrets.RCLONE_DRIVE_TOKEN }}
