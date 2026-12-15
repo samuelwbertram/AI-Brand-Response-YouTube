@@ -1,6 +1,6 @@
 # AI Brand Response – YouTube Daily Panel
 
-A daily scraper for the AI Brand Response project ("Calling Out AI Slop", target: *Journal of Marketing*). It collects YouTube comments on videos about S&P 100 brands. Each new video is re-collected on a fixed schedule, so like counts, replies and "top comment" rankings can be tracked over time. That panel feeds the difference-in-differences and sentiment analyses.
+A daily scraper for the AI Brand Response project ("Calling Out AI Slop"). It collects YouTube comments on videos about S&P 100 brands. Each new video is re-collected on a fixed schedule, so like counts, replies and "top comment" rankings can be tracked over time. That panel feeds the difference-in-differences and sentiment analyses.
 
 It runs every day at **10:47 am Melbourne time on GitHub's servers**, so no computer needs to be on. The data goes to the team's Google Drive folder and **never into this repository**.
 
